@@ -1,0 +1,17 @@
+Stock Market Sentiment Analyzer - Technical Decisions & Interview Guide
+
+Interviewer: Why did you choose yfinance and NewsAPI for data collection?
+Candidate: yfinance is an excellent, lightweight library for fetching historical stock data from Yahoo Finance. It's free, doesn't require an API key, and returns data directly as Pandas DataFrames, making it very easy to integrate into the pipeline. NewsAPI is a robust aggregator for news articles. I chose it because it allows querying by keyword (like a stock ticker), sorts by publication date, and offers a free tier which is sufficient for a proof-of-concept project. 
+
+Interviewer: Why use VADER for sentiment analysis rather than training a custom deep learning model or using a modern transformer like BERT?
+Candidate: VADER (Valence Aware Dictionary and sEntiment Reasoner) is specifically tuned for microblog-like texts and news headlines, taking into account punctuation, capitalization, and common modifiers. It's an unsupervised, lexicon-based approach which means it requires zero training data and zero training time. For a simple project, a heavy transformer model might be overkill and introduces significant dependencies (like PyTorch/TensorFlow) and latency. However, as an upgrade path, using a pre-trained FinancialBERT model from HuggingFace would be the logical next step to better capture domain-specific financial sentiment context.
+
+Interviewer: Can you explain your feature engineering and ML model choices?
+Candidate: The target variable I formulated is binary: "Will the stock close higher the next day compared to today's close?" The features are the daily aggregated compound sentiment score (from the news) and the previous day's price change. 
+I chose Logistic Regression as the baseline because it is highly interpretable, fast, and robust to overfitting on small datasets. I paired it with a Random Forest Classifier to capture potential non-linear relationships between sentiment, recent price action, and future movement. Random Forests handle mixed feature types well and require very little tuning to get a decent baseline.
+
+Interviewer: How do you handle cases where there is no news data for a particular day?
+Candidate: The current implementation performs an inner join between the stock price history and the daily aggregated sentiment. If there is no news for a day, that day is dropped from the training set. A more advanced approach could involve forward-filling the previous day's sentiment or treating 'no news' as a neutral sentiment score (0.0) via a left join, but for simplicity, dropping missing rows ensures the model learns explicitly from active news days.
+
+Interviewer: Why use Pandas and Scikit-Learn instead of a more modern framework like Polars or XGBoost?
+Candidate: Pandas and Scikit-Learn are the industry standards for exploratory data analysis and traditional machine learning. They have massive community support, comprehensive documentation, and are more than performant enough for the scale of this data (a few hundred rows). While Polars is faster, the bottleneck here is the network I/O from the APIs, not the data processing. Similarly, XGBoost is powerful but introduces extra complexity; Random Forest provides a similar tree-based ensemble approach that is built right into Scikit-Learn.
