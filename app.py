@@ -1,131 +1,86 @@
-import streamlit as st
+"""Streamlit dashboard: streamlit run app.py"""
+
 import pandas as pd
-from data_collection import get_stock_data, get_news_data
+import streamlit as st
+from dotenv import load_dotenv
+
+from data_collection import get_news_data, get_stock_data
+from ml_model import FEATURES, latest_features, prepare_data, train_and_evaluate
 from sentiment_analysis import analyze_sentiment
-from ml_model import prepare_data, train_and_evaluate
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import seaborn as sns
+from visualization import make_sentiment_price_figure
 
-# Set page configuration for a premium look
-st.set_page_config(
-    page_title="Stock Sentiment Analyzer",
-    page_icon="📈",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+load_dotenv()
 
-# Custom CSS for some minor styling tweaks
-st.markdown("""
-    <style>
-    .main {
-        background-color: #0e1117;
-    }
-    h1, h2, h3 {
-        color: #f0f2f6;
-    }
-    .stButton>button {
-        background-color: #ff4b4b;
-        color: white;
-        border-radius: 5px;
-        border: none;
-        padding: 10px 24px;
-        transition: all 0.3s ease 0s;
-    }
-    .stButton>button:hover {
-        background-color: #ff6b6b;
-        box-shadow: 0px 15px 20px rgba(255, 75, 75, 0.4);
-        transform: translateY(-7px);
-    }
-    </style>
-    """, unsafe_allow_html=True)
+st.set_page_config(page_title="Stock Sentiment Analyzer", page_icon="📈", layout="wide")
 
 st.title("📈 Stock Market Sentiment Analyzer")
-st.markdown("""
-Welcome to the AI-powered stock sentiment dashboard. 
-This tool aggregates the latest news, runs NLP sentiment analysis, and uses Machine Learning to predict short-term price movements.
-""")
+st.markdown(
+    "Scores recent news headlines with VADER, joins them with daily prices, and tests whether "
+    "sentiment plus today's price change can predict **tomorrow's direction** better than a naive baseline."
+)
 
-# Sidebar for inputs
 with st.sidebar:
     st.header("⚙️ Configuration")
-    ticker = st.text_input("Stock Ticker", value="AAPL").upper()
-    api_key = st.text_input("NewsAPI Key (Optional)", type="password")
-    analyze_button = st.button("Run Analysis")
+    ticker = st.text_input("Stock ticker", value="AAPL").strip().upper()
+    api_key = st.text_input("NewsAPI key (optional)", type="password", help="Without a key the app uses placeholder headlines.")
+    run = st.button("Run analysis", type="primary")
 
-if analyze_button:
-    with st.spinner(f'Fetching data and running analysis for {ticker}...'):
-        
-        # 1. Fetch Data
+if run:
+    with st.spinner(f"Fetching data and running analysis for {ticker}..."):
         stock_data = get_stock_data(ticker, period="6mo")
-        news_data = get_news_data(ticker, api_key=api_key if api_key else None, days_back=30)
-        
-        col1, col2 = st.columns(2)
-        
-        with col1:
-            st.subheader("📰 Recent News")
-            if not news_data.empty:
-                st.dataframe(news_data[['Date', 'Headline', 'Source']].head(10), use_container_width=True)
-            else:
-                st.warning("No news data found.")
-                
-        # 2. Analyze Sentiment
-        news_with_scores, daily_sentiment = analyze_sentiment(news_data)
-        
-        with col2:
-            st.subheader("🧠 Sentiment Scores")
-            if not daily_sentiment.empty:
-                st.dataframe(daily_sentiment.tail(10), use_container_width=True)
-            else:
-                st.warning("No sentiment data available.")
+        news_data = get_news_data(ticker, api_key=api_key or None, days_back=30)
+        _, daily_sentiment = analyze_sentiment(news_data)
+        merged = prepare_data(stock_data, daily_sentiment)
 
-        # 3. Prepare ML Data
-        st.divider()
-        st.subheader("📊 Price vs Sentiment Visualization")
-        merged_data = prepare_data(stock_data, daily_sentiment)
-        
-        if not merged_data.empty:
-            # Generate the plot
-            sns.set_theme(style="darkgrid")
-            fig, ax1 = plt.subplots(figsize=(10, 4))
-            
-            color = 'tab:blue'
-            ax1.set_xlabel('Date')
-            ax1.set_ylabel('Close Price', color=color)
-            ax1.plot(merged_data['Date'], merged_data['Close'], color=color, marker='o')
-            ax1.tick_params(axis='y', labelcolor=color)
-            
-            ax2 = ax1.twinx()  
-            color = 'tab:orange'
-            ax2.set_ylabel('Sentiment Score', color=color)
-            ax2.plot(merged_data['Date'], merged_data['Sentiment_Score'], color=color, marker='x', linestyle='--')
-            ax2.tick_params(axis='y', labelcolor=color)
-            
-            fig.tight_layout() 
-            st.pyplot(fig)
-            
-            # 4. ML Models
-            st.divider()
-            st.subheader("🤖 Machine Learning Predictions")
-            st.markdown("Predicting if the stock will close **higher** the next day based on today's sentiment and price change.")
-            
-            lr_model, rf_model = train_and_evaluate(merged_data)
-            
-            if lr_model and rf_model:
-                # We can do a dummy evaluation display here since train_and_evaluate prints to console
-                # To make it UI friendly, let's just grab the latest day's data and predict
-                latest_data = merged_data.iloc[-1:]
-                features = latest_data[['Sentiment_Score', 'Price_Change']]
-                
-                lr_pred = lr_model.predict(features)[0]
-                rf_pred = rf_model.predict(features)[0]
-                
-                pred_mapping = {1: "📈 UP", 0: "📉 DOWN"}
-                
-                m1, m2 = st.columns(2)
-                m1.metric(label="Logistic Regression Prediction (Tomorrow)", value=pred_mapping[lr_pred])
-                m2.metric(label="Random Forest Prediction (Tomorrow)", value=pred_mapping[rf_pred])
-                
+    if news_data.attrs.get("is_mock"):
+        st.warning("No NewsAPI key provided, so placeholder headlines are used. Charts and model scores are for demo only.")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("📰 Recent headlines")
+        if news_data.empty:
+            st.info("No headlines found.")
         else:
-            st.error("Not enough overlapping data to visualize or train models.")
+            st.dataframe(news_data[["Date", "Headline", "Source"]].head(10), use_container_width=True)
+    with col2:
+        st.subheader("🧠 Daily sentiment")
+        if daily_sentiment.empty:
+            st.info("No sentiment data.")
+        else:
+            st.dataframe(daily_sentiment.tail(10), use_container_width=True)
+
+    st.divider()
+    if merged.empty:
+        st.error("No days have both prices and headlines, so there is nothing to model.")
+        st.stop()
+
+    st.subheader("📊 Price vs. sentiment")
+    st.pyplot(make_sentiment_price_figure(merged, style="darkgrid", figsize=(10, 4)))
+
+    st.divider()
+    st.subheader("🤖 Next-day direction models")
+    models, metrics = train_and_evaluate(merged, verbose=False)
+    if models is None:
+        st.info("Too few overlapping days to train and test a model.")
+        st.stop()
+
+    n_test = max(1, int(round(len(merged) * 0.2)))
+    st.caption(f"Chronological split: trained on the first {len(merged) - n_test} days, tested on the last {n_test}.")
+    st.dataframe(
+        pd.DataFrame({"Model": list(metrics), "Test accuracy": [f"{v:.0%}" for v in metrics.values()]}),
+        hide_index=True,
+    )
+    if n_test < 30:
+        st.caption("The test set is small, so treat these accuracies as rough.")
+
+    latest = latest_features(stock_data, daily_sentiment)
+    if latest is None:
+        st.info("The latest trading day has no headlines, so there is no next-session prediction.")
+    else:
+        st.markdown(f"**Prediction for the session after {latest['Date'].iloc[0]:%Y-%m-%d}**")
+        label = {1: "📈 Up", 0: "📉 Down"}
+        cols = st.columns(len(models))
+        for col, (name, model) in zip(cols, models.items()):
+            col.metric(name, label[int(model.predict(latest[FEATURES])[0])])
+
+    st.caption("Educational project, not financial advice.")

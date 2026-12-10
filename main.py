@@ -1,47 +1,48 @@
+"""Command-line entry point: python main.py TSLA"""
+
 import argparse
-from data_collection import get_stock_data, get_news_data
-from sentiment_analysis import analyze_sentiment
+
+from dotenv import load_dotenv
+
+from data_collection import get_news_data, get_stock_data
 from ml_model import prepare_data, train_and_evaluate
+from sentiment_analysis import analyze_sentiment
 from visualization import plot_sentiment_vs_price
 
+
 def main(ticker):
-    print(f"--- Starting Analysis for {ticker} ---")
-    
-    print("\n1. Fetching Stock Data...")
+    print(f"--- Starting analysis for {ticker} ---")
+
+    print("\n1. Fetching stock data...")
     stock_data = get_stock_data(ticker, period="6mo")
-    print(f"Fetched {len(stock_data)} days of stock history.")
-    
-    print("\n2. Fetching News Data...")
+    print(f"Fetched {len(stock_data)} trading days.")
+
+    print("\n2. Fetching news data...")
     news_data = get_news_data(ticker, days_back=30)
-    print(f"Fetched {len(news_data)} news articles.")
-    
-    print("\n3. Analyzing Sentiment...")
-    news_with_scores, daily_sentiment = analyze_sentiment(news_data)
-    if not daily_sentiment.empty:
-        print("Recent Sentiment:")
-        print(daily_sentiment.tail())
-    else:
-        print("No sentiment data to display.")
-        
-    print("\n4. Preparing Data for ML...")
-    merged_data = prepare_data(stock_data, daily_sentiment)
-    if merged_data.empty:
-        print("Not enough overlapping data to train the model.")
+    print(f"Fetched {len(news_data)} headlines.")
+
+    print("\n3. Scoring sentiment...")
+    _, daily_sentiment = analyze_sentiment(news_data)
+    print(daily_sentiment.tail() if not daily_sentiment.empty else "No sentiment data.")
+
+    print("\n4. Building features...")
+    merged = prepare_data(stock_data, daily_sentiment)
+    if merged.empty:
+        print("No overlapping price and news days, stopping.")
         return
-        
-    print(f"Prepared {len(merged_data)} days of overlapping data.")
-    
-    print("\n5. Generating Visualization...")
-    plot_sentiment_vs_price(merged_data)
-    
-    print("\n6. Training and Evaluating Models...")
-    train_and_evaluate(merged_data)
-    
-    print("\n--- Analysis Complete ---")
+    print(f"{len(merged)} trading days have both prices and headlines.")
+
+    print("\n5. Plotting...")
+    plot_sentiment_vs_price(merged)
+
+    print("\n6. Training and evaluating...")
+    train_and_evaluate(merged)
+
+    print("\n--- Done ---")
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Stock Market Sentiment Analyzer")
-    parser.add_argument("ticker", type=str, nargs="?", default="AAPL", help="Stock ticker symbol (e.g., AAPL)")
-    args = parser.parse_args()
-    
-    main(args.ticker)
+    load_dotenv()  # picks up NEWS_API_KEY from a local .env file if present
+    parser = argparse.ArgumentParser(description="Stock market sentiment analyzer")
+    parser.add_argument("ticker", nargs="?", default="AAPL", help="Ticker symbol, e.g. AAPL")
+    main(parser.parse_args().ticker.upper())
